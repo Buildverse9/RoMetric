@@ -2,11 +2,7 @@ import {
   VALID_SCREENSHOT_PATH_REGEX,
   type GameCodeBlogRecord,
 } from './code-blogs';
-import {
-  isSupabaseConfigured,
-  isSupabaseWriteConfigured,
-  supabaseRest,
-} from './supabase-server';
+import { readKvConfig, writeKvConfig } from './kv-config-server';
 
 const CODE_BLOGS_CONFIG_KEY = 'game_code_blogs_v1';
 export const CODE_SCREENSHOTS_BUCKET = 'code-screenshots';
@@ -54,60 +50,15 @@ function buildStorageHeaders(
 }
 
 async function readAllBlogsMap(): Promise<BlogMap> {
-  if (!isSupabaseConfigured()) return {};
-  try {
-    const res = await supabaseRest(
-      `system_config?select=value&key=eq.${encodeURIComponent(CODE_BLOGS_CONFIG_KEY)}&limit=1`
-    );
-    if (!res.ok) return {};
-    const rows = (await res.json()) as Array<{ value?: unknown }>;
-    const raw = rows[0]?.value;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-    return raw as BlogMap;
-  } catch {
-    return {};
-  }
+  const raw = await readKvConfig<unknown>(CODE_BLOGS_CONFIG_KEY, {});
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw as BlogMap;
 }
 
 async function writeAllBlogsMap(
   map: BlogMap
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!isSupabaseWriteConfigured()) {
-    return {
-      ok: false,
-      error: 'Supabase write credentials are not configured on the server.',
-    };
-  }
-  try {
-    const res = await supabaseRest('system_config?on_conflict=key', {
-      method: 'POST',
-      requireAdminKey: true,
-      headers: {
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: [
-        {
-          key: CODE_BLOGS_CONFIG_KEY,
-          value: map,
-          updated_at: new Date().toISOString(),
-        },
-      ],
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      return {
-        ok: false,
-        error: `Failed to save blog content (${res.status}): ${text}`,
-      };
-    }
-    return { ok: true };
-  } catch (err) {
-    return {
-      ok: false,
-      error:
-        err instanceof Error ? err.message : 'Failed to persist blog content.',
-    };
-  }
+  return writeKvConfig(CODE_BLOGS_CONFIG_KEY, map);
 }
 
 export async function fetchGameCodeBlog(

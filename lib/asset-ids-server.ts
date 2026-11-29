@@ -3,11 +3,7 @@ import {
   type CuratedAssetHubType,
   type CuratedAssetIdRecord,
 } from './asset-ids-data';
-import {
-  isSupabaseConfigured,
-  isSupabaseWriteConfigured,
-  supabaseRest,
-} from './supabase-server';
+import { readKvConfig, writeKvConfig } from './kv-config-server';
 
 const ASSET_IDS_CONFIG_KEY = 'curated_asset_ids_v1';
 
@@ -22,67 +18,25 @@ const EMPTY_OVERLAY: StoredAssetIdsOverlay = {
 };
 
 async function readAssetOverlay(): Promise<StoredAssetIdsOverlay> {
-  if (!isSupabaseConfigured()) return EMPTY_OVERLAY;
-  try {
-    const res = await supabaseRest(
-      `system_config?select=value&key=eq.${encodeURIComponent(ASSET_IDS_CONFIG_KEY)}&limit=1`
-    );
-    if (!res.ok) return EMPTY_OVERLAY;
-    const rows = (await res.json()) as Array<{ value?: unknown }>;
-    const raw = rows[0]?.value as Partial<StoredAssetIdsOverlay> | undefined;
-    if (!raw || typeof raw !== 'object') return EMPTY_OVERLAY;
-    return {
-      added: Array.isArray(raw.added)
-        ? (raw.added as CuratedAssetIdRecord[])
-        : [],
-      deletedIds: Array.isArray(raw.deletedIds)
-        ? raw.deletedIds.map((x) => String(x))
-        : [],
-    };
-  } catch {
-    return EMPTY_OVERLAY;
-  }
+  const raw = await readKvConfig<Partial<StoredAssetIdsOverlay> | null>(
+    ASSET_IDS_CONFIG_KEY,
+    null
+  );
+  if (!raw || typeof raw !== 'object') return EMPTY_OVERLAY;
+  return {
+    added: Array.isArray(raw.added)
+      ? (raw.added as CuratedAssetIdRecord[])
+      : [],
+    deletedIds: Array.isArray(raw.deletedIds)
+      ? raw.deletedIds.map((x) => String(x))
+      : [],
+  };
 }
 
 async function writeAssetOverlay(
   overlay: StoredAssetIdsOverlay
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!isSupabaseWriteConfigured()) {
-    return {
-      ok: false,
-      error: 'Supabase write credentials are not configured on the server.',
-    };
-  }
-
-  try {
-    const res = await supabaseRest('system_config?on_conflict=key', {
-      method: 'POST',
-      requireAdminKey: true,
-      headers: {
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: [
-        {
-          key: ASSET_IDS_CONFIG_KEY,
-          value: overlay,
-          updated_at: new Date().toISOString(),
-        },
-      ],
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      return {
-        ok: false,
-        error: `Failed to persist asset IDs (${res.status}): ${text}`,
-      };
-    }
-    return { ok: true };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Failed to save asset IDs.',
-    };
-  }
+  return writeKvConfig(ASSET_IDS_CONFIG_KEY, overlay);
 }
 
 export async function fetchCuratedAssetIds(params?: {

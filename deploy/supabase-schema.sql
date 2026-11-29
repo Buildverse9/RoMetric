@@ -656,4 +656,24 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.get_platform_ccu_history(TEXT) TO anon, authenticated, service_role;
 
+-- ============================================================================
+-- Optional Key-Value Config Store (Videos, Blog Guides, Curated Asset IDs)
+-- Note: RoMetric automatically falls back to public.data_sources if this table
+-- has not been created yet, so no manual migration is strictly required.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.system_config (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL DEFAULT '{}'::JSONB,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
+ALTER TABLE public.system_config ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'system_config' AND policyname = 'Public read system config'
+  ) THEN
+    CREATE POLICY "Public read system config" ON public.system_config FOR SELECT USING (true);
+  END IF;
+END $$;
