@@ -22,7 +22,6 @@ import {
   fetchLiveFallbackGames,
 } from '@/lib/analytics-store';
 import { DEFAULT_ADMIN_EMAIL } from '@/lib/seed-universes';
-import { CardShareProvider } from './CardShareProvider';
 import type { DeveloperSummary, GameRecordData } from '@/lib/types';
 
 export type DataMode = 'persisted' | 'live_preview';
@@ -405,9 +404,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <MotionConfig reducedMotion="user">
       <RoMetricErrorBoundary>
-        <AppContext.Provider value={value}>
-          <CardShareProvider>{children}</CardShareProvider>
-        </AppContext.Provider>
+        <AppContext.Provider value={value}>{children}</AppContext.Provider>
       </RoMetricErrorBoundary>
     </MotionConfig>
   );

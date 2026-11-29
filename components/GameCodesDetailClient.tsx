@@ -1,28 +1,38 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   BarChart2,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   Clock,
   ExternalLink,
+  FileEdit,
   Info,
   Plus,
   ShieldCheck,
   Ticket,
+  Video,
 } from 'lucide-react';
 import {
   formatCompactNumber,
   formatRelativeTime,
   formatUtcTimestamp,
 } from '@/lib/format';
+import {
+  splitBlogParagraphs,
+  type GameCodeBlogRecord,
+} from '@/lib/code-blogs';
+import type { GameCodeVideoRecord } from '@/lib/code-videos';
 import type {
   GameCodeRecord,
   GameCodesDetailPayload,
@@ -32,6 +42,9 @@ import {
   AdminAddCodeModal,
   type AdminCodeAddedPayload,
 } from './AdminAddCodeModal';
+import { AdminCodeBlogModal } from './AdminCodeBlogModal';
+import { AdminCodeVideoModal } from './AdminCodeVideoModal';
+import { CodeVideoPlayerCard } from './CodeVideoPlayerCard';
 import { GameArtwork } from './GameArtwork';
 import { CodeCard } from './CodeCard';
 import {
@@ -41,6 +54,7 @@ import {
   LiquidGlassCard,
 } from './MotionPrimitives';
 import {
+  buildCanonicalCodeSlug,
   buildCodeFaqItems,
   buildGameUrlPath,
   cleanSeoGameName,
@@ -51,9 +65,15 @@ import {
 
 export function GameCodesDetailClient({
   initialPayload,
+  initialVideo = null,
+  initialBlog = null,
+  gameDescription = null,
   monthYear,
 }: {
   initialPayload: GameCodesDetailPayload;
+  initialVideo?: GameCodeVideoRecord | null;
+  initialBlog?: GameCodeBlogRecord | null;
+  gameDescription?: string | null;
   monthYear?: string;
 }) {
   const router = useRouter();
@@ -92,8 +112,28 @@ export function GameCodesDetailClient({
     [initialUniverseId, initialPayload]
   );
 
+  const [videoOverride, setVideoOverride] = useState<{
+    universeId: string;
+    video: GameCodeVideoRecord | null;
+  } | null>(null);
+  const videoGuide =
+    videoOverride && videoOverride.universeId === initialUniverseId
+      ? videoOverride.video
+      : initialVideo;
+
+  const [blogOverride, setBlogOverride] = useState<{
+    universeId: string;
+    blog: GameCodeBlogRecord | null;
+  } | null>(null);
+  const blogGuide =
+    blogOverride && blogOverride.universeId === initialUniverseId
+      ? blogOverride.blog
+      : initialBlog;
+
   const [showExpired, setShowExpired] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
+  const [blogModalOpen, setBlogModalOpen] = useState(false);
   const [busyCodeKey, setBusyCodeKey] = useState<string | null>(null);
   const [adminBanner, setAdminBanner] = useState<{
     type: 'success' | 'error';
@@ -378,6 +418,8 @@ export function GameCodesDetailClient({
   }
 
   const latestCheck =
+    blogGuide?.updatedAt ||
+    videoGuide?.updatedAt ||
     payload.codes[0]?.lastVerifiedAt ||
     payload.codes[0]?.updatedAt ||
     game.codesLastCheckedAt;
@@ -388,8 +430,15 @@ export function GameCodesDetailClient({
     (c) => Boolean(redeemedMap[`${game.universeId}:${c.normalizedCode}`])
   ).length;
 
+  const introParagraphs = splitBlogParagraphs(blogGuide?.customIntro);
+  const robloxDescParagraphs = splitBlogParagraphs(gameDescription);
+  const relatedCodesParagraphs = splitBlogParagraphs(
+    blogGuide?.relatedCodesNote
+  );
+  const customSections = blogGuide?.sections ?? [];
+
   return (
-    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-10 space-y-7">
+    <div className="max-w-[1040px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-12 space-y-8">
       {/* Breadcrumb */}
       <div className="flex items-center justify-between gap-4 text-xs text-slate-500 dark:text-[#6F8796]">
         <div className="flex items-center gap-2 min-w-0">
@@ -407,7 +456,7 @@ export function GameCodesDetailClient({
         {latestCheck && (
           <div className="flex items-center gap-1.5 tabular-nums shrink-0">
             <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-[#10E89A]" />
-            <span>Verified {formatRelativeTime(latestCheck)}</span>
+            <span>Updated {formatRelativeTime(latestCheck)}</span>
           </div>
         )}
       </div>
@@ -439,17 +488,16 @@ export function GameCodesDetailClient({
         </div>
       )}
 
-      {/* Hero Header */}
+      {/* 1. GAME HERO HEADER */}
       <LiquidGlassCard
         variant="hero"
-        exportTitle={`${cleanName} — Roblox Codes`}
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.36, ease: APPLE_EASE }}
         className="rounded-[28px] p-5 sm:p-7"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-          <div className="hidden lg:block lg:col-span-4">
+          <div className="lg:col-span-5">
             <GameArtwork
               src={game.thumbnailUrl || game.iconUrl}
               alt={`${cleanName} Roblox codes`}
@@ -457,7 +505,7 @@ export function GameCodesDetailClient({
             />
           </div>
 
-          <div className="lg:col-span-8 space-y-4 pr-0 lg:pr-8">
+          <div className="lg:col-span-7 space-y-4">
             <div className="flex items-start gap-3.5">
               <div className="shrink-0">
                 <GameArtwork src={game.iconUrl} alt={cleanName} size="md" />
@@ -498,34 +546,40 @@ export function GameCodesDetailClient({
 
             {/* Clean Unboxed Stats Summary */}
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs tabular-nums">
-              <div>
-                <span className="text-slate-500 dark:text-[#7893A3]">
-                  Active:{' '}
-                </span>
-                <strong className="text-emerald-600 dark:text-[#10E89A]">
-                  {activeCodes.length}
-                </strong>
-              </div>
-              <div>
-                <span className="text-slate-500 dark:text-[#7893A3]">
-                  Pending / Unverified:{' '}
-                </span>
-                <strong className="text-amber-600 dark:text-amber-400">
-                  {pendingAndUnverified.length}
-                </strong>
-              </div>
-              <div>
-                <span className="text-slate-500 dark:text-[#7893A3]">
-                  Expired Archive:{' '}
-                </span>
-                <strong className="text-slate-700 dark:text-[#C8D9E2]">
-                  {expiredCodes.length}
-                </strong>
-              </div>
+              {videoGuide && (
+                <div>
+                  <span className="text-slate-500 dark:text-[#7893A3]">
+                    Redemption Video:{' '}
+                  </span>
+                  <strong className="text-emerald-600 dark:text-[#10E89A]">
+                    Included Below
+                  </strong>
+                </div>
+              )}
+              {(!videoGuide || (!videoGuide.hideTextCodes && activeCodes.length > 0)) && (
+                <div>
+                  <span className="text-slate-500 dark:text-[#7893A3]">
+                    Active Codes:{' '}
+                  </span>
+                  <strong className="text-emerald-600 dark:text-[#10E89A]">
+                    {activeCodes.length}
+                  </strong>
+                </div>
+              )}
+              {expiredCodes.length > 0 && (
+                <div>
+                  <span className="text-slate-500 dark:text-[#7893A3]">
+                    Expired Archive:{' '}
+                  </span>
+                  <strong className="text-slate-700 dark:text-[#C8D9E2]">
+                    {expiredCodes.length}
+                  </strong>
+                </div>
+              )}
               {latestCheck && (
                 <div>
                   <span className="text-slate-500 dark:text-[#7893A3]">
-                    Last Verified (UTC):{' '}
+                    Verified (UTC):{' '}
                   </span>
                   <strong className="text-slate-700 dark:text-[#C8D9E2]">
                     {formatUtcTimestamp(latestCheck)}
@@ -557,177 +611,382 @@ export function GameCodesDetailClient({
                 <span>Live Analytics</span>
               </Link>
 
-              {canAdminManage && (
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.96 }}
-                  transition={APPLE_SPRING}
-                  onClick={() => setAddModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-[#10E89A] hover:bg-emerald-500/25 transition-colors whitespace-nowrap cursor-pointer"
+              {videoGuide && (
+                <a
+                  href="#code-video-walkthrough"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold liquid-glass-pill text-emerald-700 dark:text-[#10E89A] hover:border-emerald-500/45 transition-colors whitespace-nowrap"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add New Code</span>
-                </motion.button>
+                  <Video className="w-3.5 h-3.5" />
+                  <span>Video Walkthrough</span>
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </a>
+              )}
+
+              {canAdminManage && (
+                <>
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.96 }}
+                    transition={APPLE_SPRING}
+                    onClick={() => setBlogModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold border border-emerald-500/50 bg-emerald-600/18 text-emerald-800 dark:text-[#10E89A] hover:bg-emerald-500/25 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <FileEdit className="w-3.5 h-3.5" />
+                    <span>Edit Blog &amp; Screenshots</span>
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.96 }}
+                    transition={APPLE_SPRING}
+                    onClick={() => setVideoModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-[#10E89A] hover:bg-emerald-500/25 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    <span>{videoGuide ? 'Edit Video' : 'Add Video'}</span>
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.96 }}
+                    transition={APPLE_SPRING}
+                    onClick={() => setAddModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-[#10E89A] hover:bg-emerald-500/25 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Code</span>
+                  </motion.button>
+                </>
               )}
             </div>
           </div>
         </div>
       </LiquidGlassCard>
 
-      {/* Active Codes Section */}
-      <FadeInSection>
-        <LiquidGlassCard
-          exportTitle={`${cleanName} — Active Codes`}
-          className="rounded-[28px] p-5 sm:p-6 space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 pr-9">
-            <div className="flex items-center gap-2">
-              <Ticket className="w-5 h-5 text-emerald-600 dark:text-[#10E89A]" />
-              <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-                Active {cleanName} Codes ({activeCodes.length})
-              </h2>
-            </div>
-            <div className="flex items-center gap-3">
-              {activeCodes.length > 0 && (
-                <span className="text-xs font-medium text-slate-500 dark:text-[#86A1B0] tabular-nums">
-                  {redeemedActiveCount}/{activeCodes.length} redeemed
-                </span>
-              )}
-              <span className="text-xs font-medium text-emerald-700 dark:text-[#10E89A]">
-                Checked for {effectiveMonthYear}
-              </span>
-              {canAdminManage && (
-                <button
-                  type="button"
-                  onClick={() => setAddModalOpen(true)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-600 dark:bg-[#10E89A] text-white dark:text-[#04130D] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Code</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {activeCodes.length > 0 ? (
-            <div className="space-y-3">
-              {activeCodes.map((c) => {
-                const key = `${c.id}:${c.normalizedCode}`;
-                const storageKey = `${game.universeId}:${c.normalizedCode}`;
-                return (
-                  <CodeCard
-                    key={key}
-                    item={c}
-                    isAdmin={canAdminManage}
-                    busy={busyCodeKey === key}
-                    redeemed={Boolean(redeemedMap[storageKey])}
-                    onToggleRedeemed={handleToggleRedeemed}
-                    vote={votesMap[storageKey] ?? null}
-                    onVote={handleVote}
-                    onDelete={handleAdminDeleteCode}
-                    onToggleStatus={handleAdminToggleStatus}
-                  />
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-slate-900/15 dark:border-white/15 p-6 space-y-3">
-              <div className="space-y-2">
-                <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F7FA]">
-                  {payload.codes.length === 0
-                    ? 'No active codes detected yet'
-                    : 'No active codes currently reported'}
-                </p>
-                <p className="text-xs text-slate-600 dark:text-[#9CB3C0] leading-relaxed max-w-2xl">
-                  {payload.codes.length === 0
-                    ? `RoMetric's automated discovery engine continuously checks ${cleanName}'s official Roblox description, developer group announcements, official Trello boards, Fandom & Wiki.gg databases, and partner feeds. New codes will appear here automatically as soon as they drop.`
-                    : `All previously tracked codes for ${cleanName} are listed below in the Expired archive, and our automated engine keeps checking for new drops.`}
-                </p>
-              </div>
-              {canAdminManage && (
-                <button
-                  type="button"
-                  onClick={() => setAddModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-emerald-600 dark:bg-[#10E89A] text-white dark:text-[#04130D] hover:opacity-90 transition-opacity cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Code to {cleanName}</span>
-                </button>
-              )}
-            </div>
-          )}
-        </LiquidGlassCard>
-      </FadeInSection>
-
-      {/* Pending Verification & Unverified Codes (Honest Transparency) */}
-      {pendingAndUnverified.length > 0 && (
+      {/* 2. BLOG ARTICLE: GAME DESCRIPTION + RELATED TEXT + SCREENSHOTS */}
+      <article className="space-y-7">
+        {/* Game Overview & Description */}
         <FadeInSection>
-          <LiquidGlassCard
-            exportTitle={`${game.name} — Pending & Unverified Codes`}
-            className="rounded-[28px] p-5 sm:p-6 space-y-4"
-          >
-            <div className="space-y-1 pr-9">
-              <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-                Pending Verification & Unverified ({pendingAndUnverified.length})
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-[#8BA3B2]">
-                These codes were recently submitted or discovered without
-                independent confirmation. They are not marked Active until
-                verified.
-              </p>
+          <LiquidGlassCard className="rounded-[28px] p-6 sm:p-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <BookOpen className="w-5 h-5 text-emerald-600 dark:text-[#10E89A] shrink-0" />
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
+                  About {cleanName}
+                </h2>
+              </div>
+
+              {canAdminManage && (
+                <button
+                  type="button"
+                  onClick={() => setBlogModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-[#10E89A] hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                >
+                  <FileEdit className="w-3.5 h-3.5" />
+                  <span>Edit Text &amp; Screenshots</span>
+                </button>
+              )}
             </div>
-            <div className="space-y-3">
-              {pendingAndUnverified.map((c) => {
-                const key = `${c.id}:${c.normalizedCode}`;
-                return (
-                  <CodeCard
-                    key={key}
-                    item={c}
-                    compact
-                    isAdmin={canAdminManage}
-                    busy={busyCodeKey === key}
-                    onDelete={handleAdminDeleteCode}
-                    onToggleStatus={handleAdminToggleStatus}
-                  />
-                );
-              })}
+
+            <div className="space-y-4 text-sm sm:text-[15px] text-slate-700 dark:text-[#C5D8E2] leading-relaxed">
+              {introParagraphs.length > 0 ? (
+                introParagraphs.map((paragraph, i) => (
+                  <p key={`intro-${i}`}>{paragraph}</p>
+                ))
+              ) : (
+                <p>
+                  <strong className="text-slate-950 dark:text-white">
+                    {cleanName}
+                  </strong>{' '}
+                  is a {game.genre.toLowerCase()} Roblox experience created by{' '}
+                  <strong className="text-slate-950 dark:text-white">
+                    {game.creatorName}
+                  </strong>
+                  , currently attracting{' '}
+                  <strong className="text-slate-950 dark:text-white tabular-nums">
+                    {formatCompactNumber(game.currentCcu)}
+                  </strong>{' '}
+                  active players. Below you will find everything you need to know
+                  about the game, how promo codes and in-game rewards work in{' '}
+                  {effectiveMonthYear}, step-by-step screenshots, and our full
+                  redemption walkthrough at the bottom of this guide.
+                </p>
+              )}
+
+              {robloxDescParagraphs.length > 0 && (
+                <div className="pt-4 border-t border-slate-900/8 dark:border-white/10 space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#7893A3]">
+                    Official Game Description
+                  </h3>
+                  <div className="space-y-2.5 text-sm text-slate-600 dark:text-[#9CB3C0] leading-relaxed whitespace-pre-line">
+                    {robloxDescParagraphs.slice(0, 6).map((para, i) => (
+                      <p key={`rdesc-${i}`}>{para}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </LiquidGlassCard>
         </FadeInSection>
-      )}
 
-      {/* Historical Expired Codes Archive */}
-      {expiredCodes.length > 0 && (
+        {/* Related Text About the Codes & Editorial Blog Sections + Uploaded Screenshots */}
         <FadeInSection>
-          <LiquidGlassCard
-            exportTitle={`${game.name} — Expired Codes`}
-            className="rounded-[28px] p-5 sm:p-6 space-y-4"
-          >
-            <button
-              type="button"
-              onClick={() => setShowExpired((prev) => !prev)}
-              className="w-full flex items-center justify-between gap-3 pr-9 text-left cursor-pointer"
-            >
-              <div>
+          <LiquidGlassCard className="rounded-[28px] p-6 sm:p-8 space-y-6">
+            <div className="space-y-2">
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
+                {cleanName} Codes Guide &amp; Rewards ({effectiveMonthYear})
+              </h2>
+              <div className="space-y-3.5 text-sm sm:text-[15px] text-slate-700 dark:text-[#C5D8E2] leading-relaxed">
+                {relatedCodesParagraphs.length > 0 ? (
+                  relatedCodesParagraphs.map((para, i) => (
+                    <p key={`relnote-${i}`}>{para}</p>
+                  ))
+                ) : (
+                  <>
+                    <p>
+                      Promo codes in{' '}
+                      <strong className="text-slate-950 dark:text-white">
+                        {cleanName}
+                      </strong>{' '}
+                      are released by{' '}
+                      <strong className="text-slate-950 dark:text-white">
+                        {game.creatorName}
+                      </strong>{' '}
+                      around major content updates, seasonal events, visit
+                      milestones, and bug-fix patches. Redeeming working codes
+                      gives players an instant boost without having to grind from
+                      scratch.
+                    </p>
+                    <p>
+                      Because Roblox promo codes can be case-sensitive and often
+                      expire right after a new patch goes live, read through the
+                      full breakdown below and{' '}
+                      {videoGuide
+                        ? 'scroll to the bottom of this article to watch the full step-by-step redemption video showing where to enter the code in-game.'
+                        : 'bookmark this page to catch every newly verified drop as soon as it goes live.'}
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Admin-authored Custom Blog Sections & Uploaded Screenshots */}
+            {customSections.length > 0 ? (
+              <div className="space-y-8 pt-2 border-t border-slate-900/8 dark:border-white/10">
+                {customSections.map((section) => {
+                  const paragraphs = splitBlogParagraphs(section.body);
+                  return (
+                    <section key={section.id} className="space-y-4 pt-2">
+                      {section.heading && (
+                        <h3 className="font-display text-lg sm:text-xl font-bold text-slate-950 dark:text-white tracking-tight">
+                          {section.heading}
+                        </h3>
+                      )}
+
+                      {paragraphs.length > 0 && (
+                        <div className="space-y-3 text-sm sm:text-[15px] text-slate-700 dark:text-[#C5D8E2] leading-relaxed">
+                          {paragraphs.map((p, idx) => (
+                            <p key={`${section.id}-p-${idx}`}>{p}</p>
+                          ))}
+                        </div>
+                      )}
+
+                      {section.imageUrl && (
+                        <figure className="space-y-2 pt-1">
+                          <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-900/10 dark:border-white/10 shadow-md">
+                            <Image
+                              src={section.imageUrl}
+                              alt={
+                                section.imageCaption ||
+                                section.heading ||
+                                `${cleanName} codes guide screenshot`
+                              }
+                              fill
+                              sizes="(max-width: 768px) 100vw, 960px"
+                              referrerPolicy="no-referrer"
+                              className="object-cover"
+                            />
+                          </div>
+                          {section.imageCaption && (
+                            <figcaption className="text-xs text-slate-500 dark:text-[#86A1B0] text-center">
+                              {section.imageCaption}
+                            </figcaption>
+                          )}
+                        </figure>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-6 pt-4 border-t border-slate-900/8 dark:border-white/10">
+                <section className="space-y-2">
+                  <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                    What Rewards Do {cleanName} Codes Unlock?
+                  </h3>
+                  <p className="text-sm sm:text-[15px] text-slate-700 dark:text-[#C5D8E2] leading-relaxed">
+                    Developer reward codes typically unlock free in-game currency,
+                    exclusive sandbox items, temporary progression boosts, or
+                    event cosmetics tied to the latest patch. When a new update
+                    drops, older milestone codes are frequently rotated out, so
+                    it is best to redeem rewards as soon as they appear.
+                  </p>
+                </section>
+
+                <section className="space-y-2">
+                  <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                    Tips Before Redeeming Codes in {cleanName}
+                  </h3>
+                  <ul className="space-y-2 text-sm sm:text-[15px] text-slate-700 dark:text-[#C5D8E2] leading-relaxed list-disc list-inside">
+                    <li>
+                      Enter each code exactly as shown — extra trailing spaces or
+                      wrong capitalization can trigger an invalid-code message.
+                    </li>
+                    <li>
+                      If a brand-new code does not work immediately, rejoin a
+                      fresh server so your game instance loads the latest update.
+                    </li>
+                    <li>
+                      Each code can only be redeemed once per Roblox account.
+                    </li>
+                  </ul>
+                </section>
+
+                {canAdminManage && (
+                  <div className="rounded-2xl border border-dashed border-emerald-500/35 bg-emerald-500/5 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-slate-600 dark:text-[#9CB3C0]">
+                      Admin tip: Add custom blog sections and upload in-game
+                      screenshots to make this {cleanName} guide stand out.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBlogModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-emerald-600 dark:bg-[#10E89A] text-white dark:text-[#04130D] hover:opacity-90 transition-opacity cursor-pointer"
+                    >
+                      <FileEdit className="w-3.5 h-3.5" />
+                      <span>Add Blog Text &amp; Screenshots</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </LiquidGlassCard>
+        </FadeInSection>
+
+        {/* 3. ACTIVE CODES SECTION (Hidden cleanly when Video-Only Reveal Mode is active or empty video-first mode) */}
+        {(!videoGuide ||
+          (!videoGuide.hideTextCodes &&
+            !(videoGuide.videoFirstMode && activeCodes.length === 0))) && (
+          <FadeInSection>
+            <LiquidGlassCard className="rounded-[28px] p-5 sm:p-7 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Ticket className="w-5 h-5 text-emerald-600 dark:text-[#10E89A]" />
+                  <h2 className="font-display text-lg sm:text-xl font-bold text-slate-950 dark:text-white">
+                    Active {cleanName} Codes ({activeCodes.length})
+                  </h2>
+                </div>
+                <div className="flex items-center gap-3">
+                  {activeCodes.length > 0 && (
+                    <span className="text-xs font-medium text-slate-500 dark:text-[#86A1B0] tabular-nums">
+                      {redeemedActiveCount}/{activeCodes.length} redeemed
+                    </span>
+                  )}
+                  <span className="text-xs font-medium text-emerald-700 dark:text-[#10E89A]">
+                    Checked for {effectiveMonthYear}
+                  </span>
+                  {canAdminManage && (
+                    <button
+                      type="button"
+                      onClick={() => setAddModalOpen(true)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-600 dark:bg-[#10E89A] text-white dark:text-[#04130D] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Code</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {activeCodes.length > 0 ? (
+                <div className="space-y-3">
+                  {activeCodes.map((c) => {
+                    const key = `${c.id}:${c.normalizedCode}`;
+                    const storageKey = `${game.universeId}:${c.normalizedCode}`;
+                    return (
+                      <CodeCard
+                        key={key}
+                        item={c}
+                        isAdmin={canAdminManage}
+                        busy={busyCodeKey === key}
+                        redeemed={Boolean(redeemedMap[storageKey])}
+                        onToggleRedeemed={handleToggleRedeemed}
+                        vote={votesMap[storageKey] ?? null}
+                        onVote={handleVote}
+                        onDelete={handleAdminDeleteCode}
+                        onToggleStatus={handleAdminToggleStatus}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-slate-900/15 dark:border-white/15 p-6 space-y-3">
+                  <div className="space-y-2">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F7FA]">
+                      Live {cleanName} Code Tracker ({effectiveMonthYear})
+                    </p>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-[#9CB3C0] leading-relaxed max-w-2xl">
+                      {payload.codes.length === 0
+                        ? `RoMetric continuously monitors ${cleanName}'s Roblox updates, official developer announcements, community hubs, and verified drop feeds so new promo codes and walkthroughs appear here the moment they release.`
+                        : `Check the redemption guide and previously released ${cleanName} codes archive below while our tracker monitors upcoming developer updates for fresh reward drops.`}
+                    </p>
+                  </div>
+                  {canAdminManage && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVideoModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-emerald-600 dark:bg-[#10E89A] text-white dark:text-[#04130D] hover:opacity-90 transition-opacity cursor-pointer"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>Upload Code Video Guide</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold liquid-glass-pill text-slate-800 dark:text-[#F1F7FA] hover:border-emerald-500/45 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Text Code</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </LiquidGlassCard>
+          </FadeInSection>
+        )}
+
+        {/* Pending Verification & Unverified Codes */}
+        {pendingAndUnverified.length > 0 && !videoGuide?.hideTextCodes && (
+          <FadeInSection>
+            <LiquidGlassCard className="rounded-[28px] p-5 sm:p-6 space-y-4">
+              <div className="space-y-1">
                 <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-                  Expired Codes ({expiredCodes.length})
+                  Pending Verification &amp; Unverified (
+                  {pendingAndUnverified.length})
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-[#8BA3B2]">
-                  Preserved for historical reference so you do not waste time
-                  re-testing old codes
+                  These codes were recently submitted or discovered without
+                  independent confirmation. They are not marked Active until
+                  verified.
                 </p>
               </div>
-              <ChevronDown
-                className={`w-5 h-5 text-slate-500 dark:text-[#9CB3C0] transition-transform duration-200 ${
-                  showExpired ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {showExpired && (
-              <div className="space-y-2.5 pt-2">
-                {expiredCodes.map((c) => {
+              <div className="space-y-3">
+                {pendingAndUnverified.map((c) => {
                   const key = `${c.id}:${c.normalizedCode}`;
                   return (
                     <CodeCard
@@ -742,93 +1001,229 @@ export function GameCodesDetailClient({
                   );
                 })}
               </div>
-            )}
-          </LiquidGlassCard>
+            </LiquidGlassCard>
+          </FadeInSection>
+        )}
+
+        {/* Historical Expired Codes Archive */}
+        {expiredCodes.length > 0 && (
+          <FadeInSection>
+            <LiquidGlassCard className="rounded-[28px] p-5 sm:p-6 space-y-4">
+              <button
+                type="button"
+                onClick={() => setShowExpired((prev) => !prev)}
+                className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+              >
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                    Expired Codes ({expiredCodes.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-[#8BA3B2]">
+                    Preserved for historical reference so you do not waste time
+                    re-testing old codes
+                  </p>
+                </div>
+                <ChevronDown
+                  className={`w-5 h-5 text-slate-500 dark:text-[#9CB3C0] transition-transform duration-200 ${
+                    showExpired ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {showExpired && (
+                <div className="space-y-2.5 pt-2">
+                  {expiredCodes.map((c) => {
+                    const key = `${c.id}:${c.normalizedCode}`;
+                    return (
+                      <CodeCard
+                        key={key}
+                        item={c}
+                        compact
+                        isAdmin={canAdminManage}
+                        busy={busyCodeKey === key}
+                        onDelete={handleAdminDeleteCode}
+                        onToggleStatus={handleAdminToggleStatus}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </LiquidGlassCard>
+          </FadeInSection>
+        )}
+
+        {/* How to Redeem & FAQ */}
+        <FadeInSection>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <LiquidGlassCard className="lg:col-span-5 rounded-[24px] p-5 sm:p-6 space-y-3.5">
+              <h2 className="font-display text-base sm:text-lg font-bold text-slate-950 dark:text-white">
+                How to Redeem {cleanName} Codes
+              </h2>
+              <ol className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-[#9CB3C0] leading-relaxed list-decimal list-inside">
+                <li>
+                  Launch{' '}
+                  <strong className="text-slate-900 dark:text-[#F1F7FA]">
+                    {cleanName}
+                  </strong>{' '}
+                  on Roblox (PC, mobile, or console).
+                </li>
+                <li>
+                  Open the in-game{' '}
+                  <strong className="text-slate-900 dark:text-[#F1F7FA]">
+                    Codes
+                  </strong>{' '}
+                  menu (usually found on the side HUD, shop icon, gift box, or
+                  settings gear).
+                </li>
+                <li>
+                  {videoGuide
+                    ? 'Watch the redemption walkthrough video below to see the exact active code and menu location.'
+                    : 'Copy an active code above using the one-tap copy button and paste it into the text field.'}
+                </li>
+                <li>
+                  Press{' '}
+                  <strong className="text-slate-900 dark:text-[#F1F7FA]">
+                    Redeem
+                  </strong>{' '}
+                  or{' '}
+                  <strong className="text-slate-900 dark:text-[#F1F7FA]">
+                    Confirm
+                  </strong>{' '}
+                  to claim your in-game reward immediately.
+                </li>
+              </ol>
+            </LiquidGlassCard>
+
+            <LiquidGlassCard className="lg:col-span-7 rounded-[24px] p-5 sm:p-6 space-y-4">
+              <h2 className="font-display text-base sm:text-lg font-bold text-slate-950 dark:text-white">
+                {cleanName} Codes FAQ ({effectiveMonthYear})
+              </h2>
+              <div className="divide-y divide-slate-900/6 dark:divide-white/8 space-y-3">
+                {buildCodeFaqItems({
+                  gameName: game.name,
+                  activeCount: videoGuide?.hideTextCodes ? 0 : activeCodes.length,
+                  expiredCount: expiredCodes.length,
+                  monthYear: effectiveMonthYear,
+                  newestCode: videoGuide?.hideTextCodes
+                    ? null
+                    : (activeCodes[0]?.code ?? null),
+                  hasVideoGuide: Boolean(videoGuide),
+                }).map((faq, idx) => (
+                  <div key={faq.question} className={idx > 0 ? 'pt-3' : ''}>
+                    <h3 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-[#F1F7FA]">
+                      {faq.question}
+                    </h3>
+                    <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-[#8BA3B2] leading-relaxed">
+                      {faq.answer}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </LiquidGlassCard>
+          </div>
+        </FadeInSection>
+
+        {/* 4. CODE REDEMPTION VIDEO AT THE END OF THE BLOG POST */}
+        {videoGuide ? (
+          <FadeInSection>
+            <div id="code-video-walkthrough" className="scroll-mt-24">
+              <CodeVideoPlayerCard
+                gameName={cleanName}
+                robloxPlaceId={game.rootPlaceId}
+                video={videoGuide}
+                fallbackPosterUrl={game.thumbnailUrl || game.iconUrl}
+                isAdmin={canAdminManage}
+                onEditVideo={() => setVideoModalOpen(true)}
+              />
+            </div>
+          </FadeInSection>
+        ) : (
+          canAdminManage && (
+            <FadeInSection>
+              <LiquidGlassCard className="rounded-[28px] p-6 border border-dashed border-emerald-500/35 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-[#10E89A]">
+                    <Video className="w-4 h-4" />
+                    <span>End-of-Post Redemption Video Slot</span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-[#9CB3C0]">
+                    Upload your {cleanName} code redemption video here so
+                    readers scroll through the full guide and watch it at the
+                    end.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVideoModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold bg-emerald-600 dark:bg-[#10E89A] text-white dark:text-[#04130D] hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>Upload Redemption Video</span>
+                </button>
+              </LiquidGlassCard>
+            </FadeInSection>
+          )
+        )}
+      </article>
+
+      {/* Related Roblox Games With Active Codes */}
+      {payload.relatedGames.length > 0 && (
+        <FadeInSection className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+              Related Roblox Games With Codes
+            </h2>
+            <Link
+              href="/codes"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-[#10E89A] hover:opacity-80 group"
+            >
+              <span>All Codes</span>
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {payload.relatedGames.map((rel) => (
+              <Link
+                key={rel.universeId}
+                href={`/codes/${encodeURIComponent(rel.slug)}`}
+                className="group"
+              >
+                <LiquidGlassCard
+                  interactive
+                  className="rounded-2xl p-3.5 flex items-center justify-between gap-3 hover:border-emerald-500/35 dark:hover:border-[#10E89A]/35"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <GameArtwork
+                      src={rel.iconUrl}
+                      alt={cleanSeoGameName(rel.name)}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F7FA] group-hover:text-emerald-600 dark:group-hover:text-[#10E89A] transition-colors truncate">
+                        {cleanSeoGameName(rel.name)}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-[#7893A3] truncate tabular-nums">
+                        {rel.genre} · {formatCompactNumber(rel.currentCcu)} CCU
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-emerald-600 dark:text-[#10E89A] tabular-nums shrink-0">
+                    {rel.activeCodeCount} Active
+                  </span>
+                </LiquidGlassCard>
+              </Link>
+            ))}
+          </div>
         </FadeInSection>
       )}
 
-      {/* How to Redeem & Frequently Asked Questions (SEO + Player Guide) */}
+      {/* Source Attribution & Licensing Box */}
       <FadeInSection>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <LiquidGlassCard
-            hideCardActions
-            className="lg:col-span-5 rounded-[24px] p-5 sm:p-6 space-y-3.5"
-          >
-            <h2 className="font-display text-base sm:text-lg font-bold text-slate-950 dark:text-white">
-              How to Redeem {cleanSeoGameName(game.name)} Codes
-            </h2>
-            <ol className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-[#9CB3C0] leading-relaxed list-decimal list-inside">
-              <li>
-                Launch{' '}
-                <strong className="text-slate-900 dark:text-[#F1F7FA]">
-                  {cleanSeoGameName(game.name)}
-                </strong>{' '}
-                on Roblox (PC, mobile, or console).
-              </li>
-              <li>
-                Open the in-game{' '}
-                <strong className="text-slate-900 dark:text-[#F1F7FA]">
-                  Codes
-                </strong>{' '}
-                menu (usually found on the side HUD, shop icon, gift box, or
-                settings gear).
-              </li>
-              <li>
-                Copy an active code above using the one-tap copy button and
-                paste it into the text field.
-              </li>
-              <li>
-                Press{' '}
-                <strong className="text-slate-900 dark:text-[#F1F7FA]">
-                  Redeem
-                </strong>{' '}
-                or{' '}
-                <strong className="text-slate-900 dark:text-[#F1F7FA]">
-                  Confirm
-                </strong>{' '}
-                to claim your in-game reward immediately.
-              </li>
-            </ol>
-          </LiquidGlassCard>
-
-          <LiquidGlassCard
-            hideCardActions
-            className="lg:col-span-7 rounded-[24px] p-5 sm:p-6 space-y-4"
-          >
-            <h2 className="font-display text-base sm:text-lg font-bold text-slate-950 dark:text-white">
-              {cleanSeoGameName(game.name)} Codes FAQ ({effectiveMonthYear})
-            </h2>
-            <div className="divide-y divide-slate-900/6 dark:divide-white/8 space-y-3">
-              {buildCodeFaqItems({
-                gameName: game.name,
-                activeCount: activeCodes.length,
-                expiredCount: expiredCodes.length,
-                monthYear: effectiveMonthYear,
-                newestCode: activeCodes[0]?.code ?? null,
-              }).map((faq, idx) => (
-                <div key={faq.question} className={idx > 0 ? 'pt-3' : ''}>
-                  <h3 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-[#F1F7FA]">
-                    {faq.question}
-                  </h3>
-                  <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-[#8BA3B2] leading-relaxed">
-                    {faq.answer}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </LiquidGlassCard>
-        </div>
-      </FadeInSection>
-
-      {/* Mandatory Source Attribution & Licensing Box */}
-      <FadeInSection>
-        <LiquidGlassCard
-          hideCardActions
-          className="rounded-[24px] p-5 space-y-3"
-        >
+        <LiquidGlassCard className="rounded-[24px] p-5 space-y-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-[#C8D9E2]">
             <Info className="w-4 h-4 text-emerald-600 dark:text-[#10E89A]" />
-            <span>Source Attribution & Verification Policy</span>
+            <span>Source Attribution &amp; Verification Policy</span>
           </div>
           <p className="text-xs text-slate-600 dark:text-[#8BA3B2] leading-relaxed">
             RoMetric never automates player accounts to redeem codes and never
@@ -866,71 +1261,78 @@ export function GameCodesDetailClient({
         </LiquidGlassCard>
       </FadeInSection>
 
-      {/* Internal Links to Related Roblox Games With Active Codes */}
-      {payload.relatedGames.length > 0 && (
-        <FadeInSection className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-              Related Roblox Games With Codes
-            </h2>
-            <Link
-              href="/codes"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-[#10E89A] hover:opacity-80 group"
-            >
-              <span>All Codes</span>
-              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {payload.relatedGames.map((rel) => (
-              <Link
-                key={rel.universeId}
-                href={`/codes/${encodeURIComponent(rel.slug)}`}
-                className="group"
-              >
-                <LiquidGlassCard
-                  interactive
-                  hideCardActions
-                  className="rounded-2xl p-3.5 flex items-center justify-between gap-3 hover:border-emerald-500/35 dark:hover:border-[#10E89A]/35"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <GameArtwork
-                      src={rel.iconUrl}
-                      alt={cleanSeoGameName(rel.name)}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F7FA] group-hover:text-emerald-600 dark:group-hover:text-[#10E89A] transition-colors truncate">
-                        {cleanSeoGameName(rel.name)}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-[#7893A3] truncate tabular-nums">
-                        {rel.genre} · {formatCompactNumber(rel.currentCcu)} CCU
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-bold text-emerald-600 dark:text-[#10E89A] tabular-nums shrink-0">
-                    {rel.activeCodeCount} Active
-                  </span>
-                </LiquidGlassCard>
-              </Link>
-            ))}
-          </div>
-        </FadeInSection>
-      )}
-
+      {/* Admin Modals */}
       {canAdminManage && (
-        <AdminAddCodeModal
-          open={addModalOpen}
-          onClose={() => setAddModalOpen(false)}
-          targetGame={{
-            universeId: game.universeId,
-            name: game.name,
-            slug: game.slug,
-            iconUrl: game.iconUrl,
-          }}
-          onCodeAdded={handleCodeAdded}
-        />
+        <>
+          <AdminAddCodeModal
+            open={addModalOpen}
+            onClose={() => setAddModalOpen(false)}
+            targetGame={{
+              universeId: game.universeId,
+              name: game.name,
+              slug: game.slug,
+              iconUrl: game.iconUrl,
+            }}
+            onCodeAdded={handleCodeAdded}
+          />
+          <AdminCodeBlogModal
+            key={`blog:${game.universeId}:${blogGuide?.updatedAt ?? 'none'}`}
+            open={blogModalOpen}
+            onClose={() => setBlogModalOpen(false)}
+            targetGame={{
+              universeId: game.universeId,
+              name: game.name,
+              slug: game.slug,
+              canonicalSlug: buildCanonicalCodeSlug(game) || game.slug,
+            }}
+            existingBlog={blogGuide}
+            onBlogSaved={(savedBlog, message) => {
+              setBlogOverride({
+                universeId: game.universeId,
+                blog: savedBlog,
+              });
+              setAdminBanner({ type: 'success', text: message });
+              router.refresh();
+            }}
+            onBlogDeleted={(message) => {
+              setBlogOverride({
+                universeId: game.universeId,
+                blog: null,
+              });
+              setAdminBanner({ type: 'success', text: message });
+              router.refresh();
+            }}
+          />
+          <AdminCodeVideoModal
+            key={`video:${game.universeId}:${videoGuide?.updatedAt ?? 'none'}`}
+            open={videoModalOpen}
+            onClose={() => setVideoModalOpen(false)}
+            targetGame={{
+              universeId: game.universeId,
+              name: game.name,
+              slug: game.slug,
+              canonicalSlug: buildCanonicalCodeSlug(game) || game.slug,
+              thumbnailUrl: game.thumbnailUrl || game.iconUrl,
+            }}
+            existingVideo={videoGuide}
+            onVideoSaved={(savedVideo, message) => {
+              setVideoOverride({
+                universeId: game.universeId,
+                video: savedVideo,
+              });
+              setAdminBanner({ type: 'success', text: message });
+              router.refresh();
+            }}
+            onVideoDeleted={(message) => {
+              setVideoOverride({
+                universeId: game.universeId,
+                video: null,
+              });
+              setAdminBanner({ type: 'success', text: message });
+              router.refresh();
+            }}
+          />
+        </>
       )}
     </div>
   );

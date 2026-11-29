@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import {
   AnimatePresence,
@@ -10,8 +9,6 @@ import {
   useMotionValue,
   type HTMLMotionProps,
 } from 'motion/react';
-import { Download, MoreHorizontal, Share2 } from 'lucide-react';
-import { useCardShare } from './CardShareProvider';
 
 export const APPLE_SPRING = {
   type: 'spring' as const,
@@ -81,180 +78,20 @@ export function AnimatedNumber({
 }
 
 /**
- * Reusable 3-dot ("Share" + "Save as Image") popover menu attached to cards.
+ * Card action menu intentionally disabled site-wide.
+ * Kept as a no-op export for backwards compatibility.
  */
-export function CardActionMenu({
-  targetRef,
-  exportTitle,
-  className = '',
-}: {
+export function CardActionMenu(_props: {
   targetRef: React.RefObject<HTMLElement | null>;
   exportTitle?: string;
   className?: string;
 }) {
-  const cardShare = useCardShare();
-  const [open, setOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(
-    null
-  );
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const dropdownRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        buttonRef.current?.contains(target) ||
-        dropdownRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    const onViewportChange = () => setOpen(false);
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    window.addEventListener('scroll', onViewportChange, true);
-    window.addEventListener('resize', onViewportChange);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('scroll', onViewportChange, true);
-      window.removeEventListener('resize', onViewportChange);
-    };
-  }, [open]);
-
-  if (!cardShare) return null;
-
-  const resolveTitle = () => {
-    if (exportTitle) return exportTitle;
-    const heading = targetRef.current?.querySelector('h1, h2, h3, p');
-    return heading?.textContent?.trim().slice(0, 60) || 'RoMetric Card';
-  };
-
-  const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    if (buttonRef.current) {
-      const rect = buttonRef.current.getBoundingClientRect();
-      const menuWidth = 176;
-      const menuHeight = 92;
-      const left = Math.max(
-        12,
-        Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth)
-      );
-      const openUpward =
-        rect.bottom + menuHeight + 12 > window.innerHeight &&
-        rect.top > menuHeight + 12;
-      const top = openUpward ? rect.top - menuHeight - 6 : rect.bottom + 6;
-      setMenuPos({ top, left });
-    }
-    setOpen(true);
-  };
-
-  const portalDropdown =
-    typeof document !== 'undefined'
-      ? createPortal(
-          <AnimatePresence>
-            {open && menuPos && (
-              <motion.div
-                ref={dropdownRef}
-                data-export-ignore="true"
-                initial={{ opacity: 0, scale: 0.94, y: -4 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.94, y: -4 }}
-                transition={{ duration: 0.14, ease: APPLE_EASE }}
-                style={{
-                  position: 'fixed',
-                  top: menuPos.top,
-                  left: menuPos.left,
-                  width: 176,
-                }}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                }}
-                className="rounded-2xl liquid-glass-strong p-1.5 shadow-2xl border border-slate-900/12 dark:border-white/15 z-[95]"
-              >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setOpen(false);
-                    if (targetRef.current) {
-                      void cardShare.openShareCardModal(
-                        targetRef.current,
-                        resolveTitle()
-                      );
-                    }
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#F1F7FA] hover:bg-emerald-500/12 hover:text-emerald-700 dark:hover:text-[#10E89A] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Share2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Share</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setOpen(false);
-                    if (targetRef.current) {
-                      void cardShare.saveCardAsImage(
-                        targetRef.current,
-                        resolveTitle()
-                      );
-                    }
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#F1F7FA] hover:bg-emerald-500/12 hover:text-emerald-700 dark:hover:text-[#10E89A] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>Save as Image</span>
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>,
-          document.body
-        )
-      : null;
-
-  return (
-    <div
-      data-export-ignore="true"
-      className={`relative z-30 ${className}`}
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-    >
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-label="Card options"
-        aria-expanded={open}
-        onClick={handleToggle}
-        className="w-7 h-7 rounded-full inline-flex items-center justify-center text-slate-500 dark:text-[#9CB3C0] hover:text-slate-950 dark:hover:text-white bg-white/70 dark:bg-black/30 hover:bg-white/95 dark:hover:bg-white/15 border border-slate-900/10 dark:border-white/12 transition-all opacity-75 group-hover/card:opacity-100 focus-visible:opacity-100 cursor-pointer"
-      >
-        <MoreHorizontal className="w-3.5 h-3.5" />
-      </button>
-      {portalDropdown}
-    </div>
-  );
+  return null;
 }
 
 /**
  * Interactive Apple Liquid Glass surface with subtle mouse-tracked
- * specular rim spotlight, silky hover lift, and built-in 3-dot Share / Save-as-Image menu.
+ * specular rim spotlight and silky hover lift.
  */
 interface LiquidGlassCardProps extends Omit<HTMLMotionProps<'div'>, 'children'> {
   variant?: 'default' | 'hero' | 'strong' | 'subtle';
@@ -269,13 +106,15 @@ export function LiquidGlassCard({
   variant = 'default',
   interactive = false,
   spotlight = true,
-  exportTitle,
-  hideCardActions = false,
+  exportTitle: _exportTitle,
+  hideCardActions: _hideCardActions = true,
   className = '',
   children,
   onMouseMove,
   ...rest
 }: LiquidGlassCardProps) {
+  void _exportTitle;
+  void _hideCardActions;
   const cardRef = useRef<HTMLDivElement | null>(null);
 
   const variantClass =
@@ -308,15 +147,6 @@ export function LiquidGlassCard({
       className={`group/card relative ${variantClass} ${spotlight ? 'liquid-spotlight' : ''} ${className}`}
       {...rest}
     >
-      {!hideCardActions && (
-        <div
-          data-card-actions="true"
-          data-export-ignore="true"
-          className="absolute top-3 right-3 z-30"
-        >
-          <CardActionMenu targetRef={cardRef} exportTitle={exportTitle} />
-        </div>
-      )}
       {children}
     </motion.div>
   );

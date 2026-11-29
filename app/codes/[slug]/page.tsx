@@ -1,6 +1,10 @@
 import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { fetchGameCodesBySlugOrId } from '@/lib/codes-server';
+import { fetchGameCodeBlog } from '@/lib/code-blogs-server';
+import { formatIsoDuration } from '@/lib/code-videos';
+import { fetchGameCodeVideo } from '@/lib/code-videos-server';
+import { fetchSupabaseGameById } from '@/lib/supabase-server';
 import { GameCodesDetailClient } from '@/components/GameCodesDetailClient';
 import {
   SITE_URL,
@@ -32,6 +36,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     };
   }
 
+  const videoGuide = await fetchGameCodeVideo(game.universeId);
   const seoName = cleanSeoGameName(game.name);
   const aliasEntry = findGameAliasEntry(seoName);
   const monthYear = getCurrentMonthYear();
@@ -39,18 +44,22 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const activeCount = activeCodes.length;
   const canonicalSlug = buildCanonicalCodeSlug(game) || game.slug || slug;
 
-  const title =
-    activeCount > 0
+  const title = videoGuide
+    ? activeCount > 0 && !videoGuide.hideTextCodes
+      ? `${seoName} Codes (${monthYear}) — ${activeCount} Working + Video Guide`
+      : `${seoName} Codes (${monthYear}) — Video Walkthrough & Rewards`
+    : activeCount > 0
       ? aliasEntry && seoName.length <= 24
         ? `${seoName} (${aliasEntry.shortAcronym}) Codes (${monthYear}) — ${activeCount} Working`
         : `${seoName} Codes (${monthYear}) — ${activeCount} Working Codes`
-      : `${seoName} Codes (${monthYear}) — Working & Expired List`;
+      : `${seoName} Codes (${monthYear}) — Rewards & Redeem Guide`;
 
   const aliasNote = aliasEntry ? ` (${formatAliasPhrase(aliasEntry)})` : '';
-  const description =
-    activeCount > 0
+  const description = videoGuide
+    ? `Watch the ${seoName}${aliasNote} code showcase & step-by-step redemption video for ${monthYear}. See how to redeem rewards in-game plus live player count on RoMetric.`
+    : activeCount > 0
       ? `${activeCount} verified working ${seoName}${aliasNote} codes for ${monthYear}. One-tap copy, redeem checklist, how-to-redeem guide & live player count on RoMetric.`
-      : `Track the latest verified ${seoName}${aliasNote} Roblox codes for ${monthYear}. Updated continuously with active drops, redeem instructions & expired archive.`;
+      : `Get the latest ${seoName}${aliasNote} Roblox codes, how-to-redeem walkthrough, and live update reward tracker for ${monthYear} on RoMetric.`;
 
   const pageUrl = `${SITE_URL}/codes/${encodeURIComponent(canonicalSlug)}`;
   const ogCardUrl = `${SITE_URL}/og/social?t=codes&slug=${encodeURIComponent(game.slug || canonicalSlug)}`;
@@ -71,7 +80,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
           url: ogCardUrl,
           width: 1200,
           height: 630,
-          alt: `${seoName} active Roblox codes (${monthYear}) on RoMetric`,
+          alt: `${seoName} Roblox codes (${monthYear}) on RoMetric`,
         },
       ],
     },
@@ -105,6 +114,11 @@ export default async function GameCodesDetailPage({ params }: PageProps) {
     }
   }
 
+  const [videoGuide, blogGuide, fullGame] = await Promise.all([
+    fetchGameCodeVideo(game.universeId),
+    fetchGameCodeBlog(game.universeId),
+    fetchSupabaseGameById(game.universeId).catch(() => null),
+  ]);
   const seoName = cleanSeoGameName(game.name);
   const monthYear = getCurrentMonthYear();
   const activeCodes = payload.codes.filter((c) => c.status === 'active');
@@ -113,11 +127,16 @@ export default async function GameCodesDetailPage({ params }: PageProps) {
 
   const faqItems = buildCodeFaqItems({
     gameName: game.name,
-    activeCount: activeCodes.length,
+    activeCount: videoGuide?.hideTextCodes ? 0 : activeCodes.length,
     expiredCount,
     monthYear,
-    newestCode: activeCodes[0]?.code ?? null,
+    newestCode: videoGuide?.hideTextCodes ? null : (activeCodes[0]?.code ?? null),
+    hasVideoGuide: Boolean(videoGuide),
   });
+
+  const isDirectVideo =
+    videoGuide?.sourceType === 'upload' || videoGuide?.sourceType === 'direct';
+  const isoDuration = formatIsoDuration(videoGuide?.durationSeconds);
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -140,6 +159,62 @@ export default async function GameCodesDetailPage({ params }: PageProps) {
           },
         ],
       },
+      ...(videoGuide
+        ? [
+            {
+              '@type': 'VideoObject',
+              name: videoGuide.title,
+              description:
+                videoGuide.description ||
+                `Step-by-step ${seoName} Roblox code showcase and redemption guide for ${monthYear}.`,
+              thumbnailUrl: [
+                videoGuide.posterUrl ||
+                  game.thumbnailUrl ||
+                  game.iconUrl ||
+                  `${SITE_URL}/og/social?t=codes&slug=${encodeURIComponent(game.slug || canonicalSlug)}`,
+              ],
+              uploadDate: videoGuide.updatedAt,
+              ...(isoDuration ? { duration: isoDuration } : {}),
+              ...(isDirectVideo
+                ? { contentUrl: videoGuide.videoUrl }
+                : { embedUrl: videoGuide.videoUrl }),
+              publisher: {
+                '@type': 'Organization',
+                name: 'RoMetric',
+                url: SITE_URL,
+              },
+            },
+          ]
+        : []),
+      {
+        '@type': 'BlogPosting',
+        headline: `${seoName} Codes (${monthYear}) — Complete Guide & Rewards`,
+        description:
+          blogGuide?.customIntro ||
+          fullGame?.description?.slice(0, 260) ||
+          `Complete ${seoName} Roblox codes guide, gameplay overview, screenshots, and redemption walkthrough for ${monthYear}.`,
+        image:
+          blogGuide?.sections?.find((s) => s.imageUrl)?.imageUrl ||
+          game.thumbnailUrl ||
+          game.iconUrl ||
+          `${SITE_URL}/og/social?t=codes&slug=${encodeURIComponent(game.slug || canonicalSlug)}`,
+        dateModified:
+          blogGuide?.updatedAt ||
+          videoGuide?.updatedAt ||
+          game.codesLastCheckedAt ||
+          new Date().toISOString(),
+        author: {
+          '@type': 'Organization',
+          name: 'RoMetric',
+          url: SITE_URL,
+        },
+        publisher: {
+          '@type': 'Organization',
+          name: 'RoMetric',
+          url: SITE_URL,
+        },
+        mainEntityOfPage: pageUrl,
+      },
       {
         '@type': 'FAQPage',
         mainEntity: faqItems.map((item) => ({
@@ -160,7 +235,13 @@ export default async function GameCodesDetailPage({ params }: PageProps) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }}
       />
-      <GameCodesDetailClient initialPayload={payload} monthYear={monthYear} />
+      <GameCodesDetailClient
+        initialPayload={payload}
+        initialVideo={videoGuide}
+        initialBlog={blogGuide}
+        gameDescription={fullGame?.description ?? null}
+        monthYear={monthYear}
+      />
     </>
   );
 }

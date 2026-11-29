@@ -404,20 +404,27 @@ export function buildCodeFaqItems(params: {
   expiredCount: number;
   monthYear: string;
   newestCode?: string | null;
+  hasVideoGuide?: boolean;
 }): CodeFaqItem[] {
   const cleanName = cleanSeoGameName(params.gameName);
   const aliasEntry = findGameAliasEntry(cleanName);
   const aliasNote = aliasEntry
     ? ` (${formatAliasPhrase(aliasEntry)})`
     : '';
-  const { activeCount, expiredCount, monthYear, newestCode } = params;
+  const { activeCount, expiredCount, monthYear, newestCode, hasVideoGuide } =
+    params;
 
-  const workingAnswer =
-    activeCount > 0
+  const workingAnswer = hasVideoGuide
+    ? activeCount > 0
+      ? `Yes — watch the ${cleanName}${aliasNote} code walkthrough video above or copy from ${activeCount} verified ${activeCount === 1 ? 'code' : 'codes'} for ${monthYear} to claim your latest in-game rewards.`
+      : `Watch the featured ${cleanName}${aliasNote} code showcase & redemption video above for ${monthYear} to see the latest working reward walkthrough and exact in-game redemption steps.`
+    : activeCount > 0
       ? `Yes — there ${activeCount === 1 ? 'is' : 'are'} currently ${activeCount} active and working ${cleanName}${aliasNote} ${activeCount === 1 ? 'code' : 'codes'} verified for ${monthYear}${newestCode ? `, including ${newestCode}` : ''}. Bookmark this page and check back after major game updates or player milestones for new drops.`
-      : `There are no active ${cleanName}${aliasNote} codes confirmed right now for ${monthYear}. RoMetric automatically monitors ${cleanName} every few hours and adds new promo codes as soon as the developers release them.`;
+      : `Check the live ${cleanName}${aliasNote} codes tracker above for ${monthYear}. RoMetric continuously monitors official ${cleanName} updates, developer announcements, and live reward drops so you can claim new codes the moment they release.`;
 
-  const redeemAnswer = `Open ${cleanName} in Roblox, look for the Codes button (often a Twitter/X bird icon, gift box, settings gear, or shop menu on the side of the screen), paste one of the active codes from RoMetric exactly as shown, and press Redeem to claim your reward.`;
+  const redeemAnswer = hasVideoGuide
+    ? `Play the step-by-step ${cleanName} redemption video above, open ${cleanName} in Roblox, navigate to the in-game Codes menu shown in the clip, enter the code exactly as shown, and press Redeem to claim your reward.`
+    : `Open ${cleanName} in Roblox, look for the Codes button (often a Twitter/X bird icon, gift box, settings gear, or shop menu on the side of the screen), paste one of the active codes from RoMetric exactly as shown, and press Redeem to claim your reward.`;
 
   const notWorkingAnswer = `Roblox promo codes for ${cleanName} are usually case-sensitive and expire without warning after events or updates${expiredCount > 0 ? ` (${expiredCount} expired codes are archived on this page)` : ''}. Copy the code directly with the one-tap Copy button so there are no extra spaces, and check that it is not listed under Expired Codes.`;
 
